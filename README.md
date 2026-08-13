@@ -1,6 +1,6 @@
 # PMV 热舒适计算工具
 
-[![Version](https://img.shields.io/badge/version-v1.0-blue.svg)](https://github.com/)
+[![Version](https://img.shields.io/badge/version-v1.1-blue.svg)](https://github.com/yyy2556/pmv-thermal-comfort)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Domain](https://img.shields.io/badge/domain-building%20environmental%20engineering-orange.svg)](https://en.wikipedia.org/wiki/Thermal_comfort)
 
@@ -49,10 +49,10 @@ level = get_comfort_level(pmv)
 
 ## 安装与运行
 
-需要 Python 3.10 或更高版本，以及 Matplotlib：
+需要 Python 3.10 或更高版本。依赖项记录在 `requirements.txt` 中：
 
 ```bash
-pip install matplotlib
+pip install -r requirements.txt
 python pmv.py
 ```
 
@@ -60,6 +60,12 @@ python pmv.py
 
 ```text
 docs/pmv_vs_temperature.png
+```
+
+如果项目根目录存在 `input_parameters.xlsx`，脚本会自动执行批量处理，并将结果保存到：
+
+```text
+docs/pmv_results.xlsx
 ```
 
 ## 核心结果
@@ -87,20 +93,46 @@ clo = 0.5 clo
 
 ## 批量处理说明
 
-当前版本通过函数参数进行单工况计算。`v1.1` 计划支持 Excel 批量输入与输出，包括：
+v1.1 支持 Excel 批量输入输出。将 `input_parameters.xlsx` 放在项目根目录，第一行必须包含以下列名：
 
-- 从 Excel 读取多组 `ta`、`tr`、`rh`、`v`、`met`、`clo` 参数；
-- 批量计算 PMV、PPD 和舒适等级；
-- 将结果写回新的 Excel 工作表或结果文件。
+```text
+ta, tr, rh, v, met, clo
+```
+
+每行数据都会调用 `calc_pmv()`、`calc_ppd()` 和 `get_comfort_level()`，输出文件会保留原始输入列，并新增：
+
+| 输出列 | 含义 |
+| --- | --- |
+| `PMV` | 预测平均投票 |
+| `PPD` | 预测不满意百分比 |
+| `comfort_level` | 舒适等级文字 |
+
+也可以在 Python 中直接调用：
+
+```python
+from pmv import batch_process
+
+batch_process("input_parameters.xlsx", "docs/pmv_results.xlsx")
+```
+
+程序会打印总样本数、有效样本数、错误行数以及各舒适等级的数量和占比。缺失值、非法数值或不满足参数范围的行会保留在结果文件中，并将三项结果标记为 `ERROR`，不会中断其他行的处理。
 
 ## 限制与改进方向
 
-- 当前版本主要面向单工况计算，尚未提供 Excel 或 CSV 批量处理接口。
+- 当前批量接口支持 `.xlsx`，暂不支持 CSV、`.xls` 或多工作表批量处理。
 - 模型采用标准 PMV 假设，未覆盖局部不适、非稳态环境、人体个体差异等因素。
 - 当前输出为命令行结果和静态 PNG 图像，尚未提供图形化交互界面。
 - 中文字体配置目前优先适配 Windows 路径，跨平台运行时可能需要调整字体候选路径。
 
 ## 版本历史
+
+### v1.1
+
+- 新增 `batch_process(input_path, output_path)`；
+- 支持读取 `input_parameters.xlsx` 并输出 `docs/pmv_results.xlsx`；
+- 新增 PMV、PPD、舒适等级结果列；
+- 新增错误行保留、样本统计和舒适等级占比统计；
+- 新增 `openpyxl` 依赖声明。
 
 ### v1.0
 
@@ -110,11 +142,6 @@ clo = 0.5 clo
 - 增加办公室典型工况演示；
 - 增加 PMV-温度曲线及中性温度标注；
 - 输出图片保存至 `docs/pmv_vs_temperature.png`。
-
-### v1.1（计划中）
-
-- 支持 Excel 批量输入输出；
-- 增加批量结果校验和更完整的异常提示。
 
 ## 许可证
 

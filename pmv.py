@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -11,6 +12,10 @@ from matplotlib import font_manager, rcParams
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DOCS_DIR = PROJECT_ROOT / "docs"
+INPUT_FILE = PROJECT_ROOT / "input_parameters.xlsx"
+BATCH_OUTPUT_FILE = DOCS_DIR / "pmv_results.xlsx"
+REQUIRED_COLUMNS = ("ta", "tr", "rh", "v", "met", "clo")
+RESULT_COLUMNS = ("PMV", "PPD", "comfort_level")
 
 
 def _configure_chinese_font():
@@ -101,6 +106,95 @@ def get_comfort_level(pmv):
     return "+3 \u70ed"
 
 
+def batch_process(input_path, output_path):
+    """Process Excel thermal conditions and save PMV/PPD results.
+
+    The input workbook must contain columns named ta, tr, rh, v, met, and clo.
+    Invalid rows are retained in the output and marked as ERROR in the three
+    result columns, while valid rows continue to be processed.
+    """
+    try:
+        from openpyxl import Workbook, load_workbook
+    except ImportError as exc:
+        raise ImportError("Excel batch processing requires openpyxl; install requirements.txt") from exc
+
+    input_path = Path(input_path).resolve()
+    output_path = Path(output_path).resolve()
+    if not input_path.exists():
+        raise FileNotFoundError(f"Input Excel file not found: {input_path}")
+    if input_path.suffix.lower() != ".xlsx":
+        raise ValueError("input_path must be an .xlsx file")
+
+    workbook = load_workbook(input_path, read_only=True, data_only=True)
+    worksheet = workbook.active
+    rows = worksheet.iter_rows(values_only=True)
+    try:
+        header = tuple(str(value).strip() if value is not None else "" for value in next(rows))
+    except StopIteration as exc:
+        workbook.close()
+        raise ValueError("Input Excel file is empty") from exc
+
+    missing = [column for column in REQUIRED_COLUMNS if column not in header]
+    if missing:
+        workbook.close()
+        raise ValueError(f"Missing required columns: {', '.join(missing)}")
+    column_indexes = {column: header.index(column) for column in REQUIRED_COLUMNS}
+
+    result_rows = [list(header) + list(RESULT_COLUMNS)]
+    level_counts = Counter()
+    error_count = 0
+    total_count = 0
+    errors = []
+
+    for excel_row_number, values in enumerate(rows, start=2):
+        if not any(value is not None and value != "" for value in values):
+            continue
+        total_count += 1
+        result = ["ERROR", "ERROR", "ERROR"]
+        try:
+            parameters = {
+                column: float(values[column_indexes[column]])
+                for column in REQUIRED_COLUMNS
+            }
+            pmv = calc_pmv(**parameters)
+            level = get_comfort_level(pmv)
+            result = [pmv, calc_ppd(pmv), level]
+            level_counts[level] += 1
+        except (IndexError, TypeError, ValueError, OverflowError, RuntimeError) as exc:
+            error_count += 1
+            errors.append((excel_row_number, str(exc)))
+        result_rows.append(list(values) + result)
+    workbook.close()
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_workbook = Workbook()
+    output_worksheet = output_workbook.active
+    output_worksheet.title = "PMV Results"
+    for row in result_rows:
+        output_worksheet.append(row)
+    output_workbook.save(output_path)
+
+    print(f"批量处理完成: {output_path}")
+    print(f"总样本数: {total_count}")
+    print(f"有效样本数: {total_count - error_count}")
+    print(f"错误行数: {error_count}")
+    valid_count = total_count - error_count
+    for level in ("-3 \u51b7", "-2 \u51c9", "-1 \u5fae\u51c9", "0 \u4e2d\u6027", "+1 \u5fae\u6696", "+2 \u6696", "+3 \u70ed"):
+        count = level_counts[level]
+        percentage = count / valid_count * 100 if valid_count else 0.0
+        print(f"{level}: {count} ({percentage:.2f}%)")
+    for row_number, message in errors:
+        print(f"第 {row_number} 行处理失败: {message}")
+
+    return {
+        "total": total_count,
+        "valid": total_count - error_count,
+        "errors": error_count,
+        "level_counts": dict(level_counts),
+        "output_path": output_path,
+    }
+
+
 def _find_neutral_temperature(temperatures, pmv_values):
     for t1, t2, p1, p2 in zip(temperatures, temperatures[1:], pmv_values, pmv_values[1:]):
         if p1 == 0:
@@ -139,7 +233,13 @@ def main():
     output_path = DOCS_DIR / "pmv_vs_temperature.png"
     plt.savefig(output_path, dpi=150)
     print(f"\u56fe\u50cf\u5df2\u4fdd\u5b58: {output_path}")
-    plt.show()
+    plt.show(block=False)
+    plt.close()
+
+    if INPUT_FILE.exists():
+        batch_process(INPUT_FILE, BATCH_OUTPUT_FILE)
+    else:
+        print(f"未找到批量输入文件，已跳过: {INPUT_FILE}")
 
 
 if __name__ == "__main__":
